@@ -9,7 +9,8 @@ can beg people to review your code:
   pull request has at most one tag; clearing the field (or `×`) removes it
   from that one pull request.
 - A tagged pull request stays in its section after it merges or closes, until
-  the tag is removed. Untagged ones disappear when they stop being open.
+  the tag is removed. "Clear merged & closed" untags every merged or closed
+  pull request at once. Untagged ones disappear when they stop being open.
 - Within a section, pull requests are grouped by repository, and each
   repository's pull requests into stacks: GitHub's own stacks first, then
   chains where one pull request's base branch is another's head. Drag a

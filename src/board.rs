@@ -48,6 +48,16 @@ impl Board {
             .filter_map(|section| section.tag.as_deref())
             .collect()
     }
+
+    /// The merged and closed pull requests on the page, all of them tagged
+    /// since an untagged one is shown only while it is open.
+    pub fn finished(&self) -> impl Iterator<Item = &Pr> {
+        self.sections
+            .iter()
+            .flat_map(|section| &section.repos)
+            .flat_map(|group| group.stacks.iter().flatten())
+            .filter(|pr| pr.is_finished())
+    }
 }
 
 impl Section {
@@ -459,6 +469,26 @@ mod tests {
             true,
         );
         assert_eq!(board.live_tags(), vec!["active"]);
+    }
+
+    #[test]
+    fn finished_pull_requests_are_the_tagged_merged_and_closed_ones() {
+        let mut merged = pr("merged", "o/r", "main", "a", "1");
+        merged.status = Status::Merged;
+        let mut closed = pr("closed", "o/r", "main", "b", "1");
+        closed.status = Status::Closed;
+        let mut untagged = pr("untagged", "o/r", "main", "c", "1");
+        untagged.status = Status::Merged;
+        let tags = HashMap::from([
+            ("merged".to_string(), "t".to_string()),
+            ("closed".to_string(), "u".to_string()),
+            ("open".to_string(), "t".to_string()),
+        ]);
+        let prs = vec![merged, closed, untagged, pr("open", "o/r", "main", "d", "1")];
+        let board = build(prs, &tags, &HashMap::new(), true);
+        let mut finished: Vec<&str> = board.finished().map(|pr| pr.id.as_str()).collect();
+        finished.sort_unstable();
+        assert_eq!(finished, vec!["closed", "merged"]);
     }
 
     #[test]

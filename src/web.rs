@@ -36,6 +36,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/board", get(board_fragment))
         .route("/events", get(events))
         .route("/tag", post(set_tag))
+        .route("/clear-finished", post(clear_finished))
         .route("/order", post(set_order))
         .route("/refresh", post(refresh))
         .route("/check", post(check))
@@ -103,6 +104,7 @@ fn render_controls(app: &App, oob: bool) -> color_eyre::Result<Markup> {
         .map_err(|_| color_eyre::eyre::eyre!("lock poisoned"))?
         .fetched_at;
     let include_approved = app.store()?.include_approved()?;
+    let any_finished = app.board()?.finished().next().is_some();
     Ok(html! {
         div #controls.polling[app.is_polling()] hx-swap-oob=[oob.then_some("true")] {
             div.buttons {
@@ -111,6 +113,11 @@ fn render_controls(app: &App, oob: bool) -> color_eyre::Result<Markup> {
                 label.include-approved {
                     input #include-approved type="checkbox" checked[include_approved];
                     "Include approved"
+                }
+                button.clear-finished type="button" disabled[!any_finished]
+                    title="Remove the tag from every merged or closed pull request"
+                    hx-post="/clear-finished" hx-target="#board" hx-swap="outerHTML" {
+                    "Clear merged & closed"
                 }
                 button.refresh hx-post="/refresh" hx-swap="none" { "Refresh now" }
             }
@@ -258,6 +265,18 @@ async fn set_tag(State(app): State<Arc<App>>, Form(form): Form<TagForm>) -> WebR
         };
         app.tag_stack(&pr, tag)?;
     }
+    app.changed();
+    Ok(render_board(&app, true)?.into_response())
+}
+
+/// Untags every merged or closed pull request, which takes it off the page.
+async fn clear_finished(State(app): State<Arc<App>>) -> WebResult<Response> {
+    let ids: Vec<String> = app.board()?.finished().map(|pr| pr.id.clone()).collect();
+    let store = app.store()?;
+    for id in &ids {
+        store.clear_tag(id)?;
+    }
+    drop(store);
     app.changed();
     Ok(render_board(&app, true)?.into_response())
 }
