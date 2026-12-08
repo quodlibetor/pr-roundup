@@ -10,7 +10,7 @@ use std::{
 };
 
 use color_eyre::{Result, eyre::eyre};
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, watch};
 use tracing::{info, warn};
 
 use crate::{
@@ -35,6 +35,9 @@ pub struct App {
     refresh: Notify,
     /// When the poller was last woken, for rate limiting.
     last_requested: Mutex<Option<Instant>>,
+    /// Set once the server starts shutting down, so the endless event
+    /// streams end and graceful shutdown doesn't wait on open tabs.
+    pub shutdown: watch::Sender<bool>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +78,7 @@ impl App {
             polling: AtomicBool::new(false),
             refresh: Notify::new(),
             last_requested: Mutex::new(None),
+            shutdown: watch::Sender::new(false),
         })
     }
 
@@ -82,6 +86,11 @@ impl App {
         self.store
             .lock()
             .map_err(|_| eyre!("the tag store's lock is poisoned"))
+    }
+
+    /// End every open event stream; the server is shutting down.
+    pub fn shut_down(&self) {
+        self.shutdown.send_replace(true);
     }
 
     pub fn changed(&self) {

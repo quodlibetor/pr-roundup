@@ -35,12 +35,13 @@ pub async fn serve(port: u16) -> Result<()> {
         .wrap_err_with(|| format!("binding {addr}"))?;
     println!("http://{}", listener.local_addr()?);
     let mut term = signal(SignalKind::terminate()).wrap_err("listening for SIGTERM")?;
-    axum::serve(listener, web::router(app))
+    axum::serve(listener, web::router(Arc::clone(&app)))
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}
                 _ = term.recv() => {}
             }
+            app.shut_down();
         })
         .await?;
     Ok(())

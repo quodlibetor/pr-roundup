@@ -187,9 +187,10 @@ async fn serve(config_path: &Path, db_path: &Path, args: Serve) -> Result<()> {
             }
         });
     }
-    axum::serve(listener, web::router(app))
-        .with_graceful_shutdown(async {
+    axum::serve(listener, web::router(Arc::clone(&app)))
+        .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
+            app.shut_down();
         })
         .await?;
     Ok(())

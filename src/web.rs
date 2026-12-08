@@ -14,7 +14,10 @@ use axum::{
 };
 use maud::{DOCTYPE, Markup, html};
 use serde::Deserialize;
-use tokio_stream::{Stream, StreamExt, wrappers::BroadcastStream};
+use tokio_stream::{
+    Stream, StreamExt,
+    wrappers::{BroadcastStream, WatchStream},
+};
 
 use crate::{
     app::{App, Notice},
@@ -220,15 +223,22 @@ async fn events(State(app): State<Arc<App>>) -> Sse<impl Stream<Item = Result<Ev
     // A lagged receiver missed some notices, which still means "update".
     // EventSource drops an event whose data is empty, so an update carries
     // some even though nothing reads it.
-    let stream =
-        BroadcastStream::new(app.updates.subscribe()).map(|notice| {
-            Ok(match notice {
+    // Graceful shutdown waits for every response to finish, so the stream
+    // ends when shutdown starts rather than when the tab closes.
+    let shutdown = WatchStream::new(app.shutdown.subscribe())
+        .filter(|shutting_down| *shutting_down)
+        .map(|_| None);
+    let stream = BroadcastStream::new(app.updates.subscribe())
+        .map(|notice| {
+            Some(match notice {
                 Ok(Notice::Polling(polling)) => Event::default()
                     .event("polling")
                     .data(if polling { "start" } else { "end" }),
                 Ok(Notice::Changed) | Err(_) => Event::default().event("update").data("changed"),
             })
-        });
+        })
+        .merge(shutdown)
+        .map_while(|event| event.map(Ok));
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
