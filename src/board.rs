@@ -253,14 +253,17 @@ fn marks(emoji: &Emoji, pr: &Pr) -> String {
         .join(" ")
 }
 
-/// Write `section` out the way `jj spr list --format slack` does, under the
-/// tag as a bold heading. Each stack is its own list; with `repo_headings`,
-/// each repository's stacks follow its name in italics.
+/// Write `section` out under its tag as a heading. Each stack is its own
+/// list; with `repo_headings`, each repository's stacks follow its name.
+///
+/// The HTML carries the formatting. The plain text has no Slack markup:
+/// given markup in the plain text, Slack pastes that instead of the HTML,
+/// losing the links.
 pub fn copy(section: &Section, emoji: &Emoji, repo_headings: bool) -> Copied {
     let mut text = String::new();
     let mut html = String::new();
     if let Some(tag) = &section.tag {
-        let _ = writeln!(text, "*{tag}*");
+        let _ = writeln!(text, "{tag}");
         let _ = write!(html, "<p><b>{}</b></p>", escape(tag));
     }
 
@@ -270,13 +273,13 @@ pub fn copy(section: &Section, emoji: &Emoji, repo_headings: bool) -> Copied {
         let lists = group.stacks.iter().map(|stack| {
             stack
                 .iter()
-                .map(|pr| format!("- {} {}\n  {}", marks(emoji, pr), pr.title, pr.url))
+                .map(|pr| format!("{} {} {}", marks(emoji, pr), pr.title, pr.url))
                 .collect::<Vec<_>>()
                 .join("\n")
         });
         if repo_headings {
             let lists: Vec<String> = lists.collect();
-            blocks.push(format!("_{}_\n{}", group.repo, lists.join("\n\n")));
+            blocks.push(format!("{}\n{}", group.repo, lists.join("\n\n")));
             let _ = write!(html, "<p><i>{}</i></p>", escape(&group.repo));
         } else {
             blocks.extend(lists);
@@ -512,10 +515,10 @@ mod tests {
         let copied = copy(&section, &slack_emoji(), false);
         assert_eq!(
             copied.text,
-            "*<rollout>*\n\
-             - :github-approved: title 2\n  https://github.com/o/r/pull/2\n\
+            "<rollout>\n\
+             :github-approved: title 2 https://github.com/o/r/pull/2\n\
              \n\
-             - ⏳ title 1\n  https://github.com/o/r/pull/1"
+             ⏳ title 1 https://github.com/o/r/pull/1"
         );
         assert_eq!(
             copied.html,
@@ -546,14 +549,14 @@ mod tests {
         let copied = copy(&section, &slack_emoji(), true);
         assert_eq!(
             copied.text,
-            "*work*\n\
-             _o/a_\n\
-             - ⏳ title 1\n  https://github.com/o/a/pull/1\n\
+            "work\n\
+             o/a\n\
+             ⏳ title 1 https://github.com/o/a/pull/1\n\
              \n\
-             - ⏳ title 2\n  https://github.com/o/a/pull/2\n\
+             ⏳ title 2 https://github.com/o/a/pull/2\n\
              \n\
-             _o/b_\n\
-             - ⏳ title 3\n  https://github.com/o/b/pull/3"
+             o/b\n\
+             ⏳ title 3 https://github.com/o/b/pull/3"
         );
         assert!(
             copied

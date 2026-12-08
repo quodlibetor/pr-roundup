@@ -103,7 +103,8 @@
   // copied the untagged section is headed "Other", so its pull requests don't
   // read as part of the group above them. Both clipboard flavours go on, so
   // Slack pastes real links and a plain text editor still gets something
-  // readable.
+  // readable. The plain text stays free of Slack markup, or Slack pastes it
+  // in place of the HTML.
   const selected = new Set();
 
   function sections() {
@@ -159,7 +160,7 @@
     const [textKey, htmlKey] = button.dataset.mode === "repos" ? ["textRepos", "htmlRepos"] : ["text", "html"];
     const headed = (section, heading, body) =>
       chosen.length > 1 && section.dataset.tag === "" ? heading + body : body;
-    const text = chosen.map((section) => headed(section, "*Other*\n", section.dataset[textKey])).join("\n\n");
+    const text = chosen.map((section) => headed(section, "Other\n", section.dataset[textKey])).join("\n\n");
     const html = chosen.map((section) => headed(section, "<p><b>Other</b></p>", section.dataset[htmlKey])).join("");
     try {
       if (window.ClipboardItem) {
