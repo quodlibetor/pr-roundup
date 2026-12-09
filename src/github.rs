@@ -26,9 +26,11 @@ fragment Pr on PullRequest {
 }";
 
 /// A page of a search, along with pull requests looked up by id, so that
-/// one request can do both.
+/// one request can do both. Each query also asks whose token it is, since
+/// that person's reviews and comments aren't feedback either.
 const SEARCH: &str = "
 query($q: String!, $after: String, $ids: [ID!]!) {
+  viewer { login }
   search(query: $q, type: ISSUE, first: 100, after: $after) {
     pageInfo { hasNextPage endCursor }
     nodes { __typename ...Pr }
@@ -38,11 +40,13 @@ query($q: String!, $after: String, $ids: [ID!]!) {
 
 const BY_NUMBER: &str = "
 query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { __typename ...Pr } }
 }";
 
 const NODES: &str = "
 query($ids: [ID!]!) {
+  viewer { login }
   nodes(ids: $ids) { __typename ...Pr }
 }";
 
@@ -52,6 +56,11 @@ pub struct GitHub {
     token: String,
     /// Logins whose reviews and comments aren't feedback.
     ignore_authors: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Viewer {
+    login: String,
 }
 
 impl GitHub {
@@ -109,13 +118,22 @@ impl GitHub {
         }
     }
 
-    /// Every open pull request each search finds, without duplicates.
+    /// Who isn't giving feedback: the configured authors, and `viewer`,
+    /// whose token this is. A pull request's author is excluded too, but
+    /// someone who took over another's pull request isn't its author.
+    fn ignore(&self, viewer: &Viewer) -> Vec<String> {
+        let mut ignore = self.ignore_authors.clone();
+        ignore.push(viewer.login.clone());
+        ignore
+    }
+
     /// Every pull request the searches find, and those with the ids in
     /// `ids` whatever state they are in, without duplicates. The first
     /// request also looks up the first hundred of `ids`.
     pub async fn pull_requests(&self, searches: &[String], ids: &[String]) -> Result<Vec<Pr>> {
         #[derive(Deserialize)]
         struct Data {
+            viewer: Viewer,
             search: Search,
             #[serde(default)]
             nodes: Vec<Option<Value>>,
@@ -145,16 +163,17 @@ impl GitHub {
                     .await
                     .wrap_err_with(|| format!("searching for `{q}`"))?;
                 ids = &[];
+                let ignore = self.ignore(&data.viewer);
                 looked_up.extend(
                     data.nodes
                         .into_iter()
-                        .filter_map(|node| pull_request(node, &self.ignore_authors)),
+                        .filter_map(|node| pull_request(node, &ignore)),
                 );
                 for pr in data
                     .search
                     .nodes
                     .into_iter()
-                    .filter_map(|node| pull_request(node, &self.ignore_authors))
+                    .filter_map(|node| pull_request(node, &ignore))
                 {
                     if !prs.iter().any(|seen| seen.id == pr.id) {
                         prs.push(pr);
@@ -184,6 +203,7 @@ impl GitHub {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Data {
+            viewer: Viewer,
             repository: Option<Repository>,
         }
         #[derive(Deserialize)]
@@ -202,8 +222,9 @@ impl GitHub {
             )
             .await
             .wrap_err_with(|| format!("looking up {repo}#{number}"))?;
+        let ignore = self.ignore(&data.viewer);
         data.repository
-            .and_then(|repository| pull_request(repository.pull_request, &self.ignore_authors))
+            .and_then(|repository| pull_request(repository.pull_request, &ignore))
             .ok_or_else(|| eyre!("GitHub has no pull request {repo}#{number}"))
     }
 
@@ -211,6 +232,7 @@ impl GitHub {
     pub async fn by_id(&self, ids: &[String]) -> Result<Vec<Pr>> {
         #[derive(Deserialize)]
         struct Data {
+            viewer: Viewer,
             nodes: Vec<Option<Value>>,
         }
 
@@ -220,10 +242,11 @@ impl GitHub {
                 .query(NODES, json!({ "ids": chunk }))
                 .await
                 .wrap_err("looking up tagged pull requests")?;
+            let ignore = self.ignore(&data.viewer);
             prs.extend(
                 data.nodes
                     .into_iter()
-                    .filter_map(|node| pull_request(node, &self.ignore_authors)),
+                    .filter_map(|node| pull_request(node, &ignore)),
             );
         }
         Ok(prs)
@@ -231,15 +254,15 @@ impl GitHub {
 }
 
 /// Turn a search or node result into a pull request, passing over issues and
-/// anything else that isn't one. Reviews and comments by `ignore_authors`
+/// anything else that isn't one. Reviews and comments by `ignore`
 /// aren't feedback.
-fn pull_request(node: Option<Value>, ignore_authors: &[String]) -> Option<Pr> {
+fn pull_request(node: Option<Value>, ignore: &[String]) -> Option<Pr> {
     let node = node?;
     if node.get("__typename").and_then(Value::as_str) != Some("PullRequest") {
         return None;
     }
     match serde_json::from_value::<RawPr>(node) {
-        Ok(raw) => Some(raw.into_pr(ignore_authors)),
+        Ok(raw) => Some(raw.into_pr(ignore)),
         Err(error) => {
             warn!(%error, "could not read a pull request from GitHub's answer");
             None
@@ -347,7 +370,8 @@ fn timestamp(text: &str) -> Option<jiff::Timestamp> {
 
 impl RawPr {
     /// Whether `author` is someone giving feedback: not the pull request's
-    /// author, not a bot such as CI, and not an account the config ignores.
+    /// author, not a bot such as CI, and not in `ignore`: the accounts the
+    /// config ignores, and whoever is running this.
     fn is_reviewer(&self, author: Option<&RawAuthor>, ignore: &[String]) -> bool {
         let Some(author) = author else { return false };
         author.typename != "Bot"
@@ -527,6 +551,18 @@ mod tests {
         comment(&mut open, "automation", "User", "2026-01-01T11:00:00Z");
         let pr = super::pull_request(Some(open), &["automation".to_string()]).unwrap();
         assert_eq!(pr.status, Status::Pending);
+    }
+
+    #[test]
+    fn replies_by_whoever_took_the_pull_request_over_are_not_feedback() {
+        // "me" pushed, then answered the reviewer on a pull request that
+        // "original" opened.
+        let mut open = node("OPEN", None);
+        open["author"]["login"] = json!("original");
+        review(&mut open, "them", "User", "2026-01-01T09:00:00Z");
+        review(&mut open, "me", "User", "2026-01-01T11:00:00Z");
+        let pr = super::pull_request(Some(open), &["me".to_string()]).unwrap();
+        assert_eq!(pr.marks(), vec![Status::NeedsRereview]);
     }
 
     #[test]
