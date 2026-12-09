@@ -484,7 +484,12 @@ mod tests {
             ("closed".to_string(), "u".to_string()),
             ("open".to_string(), "t".to_string()),
         ]);
-        let prs = vec![merged, closed, untagged, pr("open", "o/r", "main", "d", "1")];
+        let prs = vec![
+            merged,
+            closed,
+            untagged,
+            pr("open", "o/r", "main", "d", "1"),
+        ];
         let board = build(prs, &tags, &HashMap::new(), true);
         let mut finished: Vec<&str> = board.finished().map(|pr| pr.id.as_str()).collect();
         finished.sort_unstable();
