@@ -251,7 +251,16 @@ fn branch_chains(prs: Vec<Pr>) -> Vec<Vec<Pr>> {
 /// What the copy button puts on the clipboard for one section.
 pub struct Copied {
     pub text: String,
+    /// Each stack as a bulleted list.
     pub html: String,
+    /// Each stack of several pull requests as a quote, and every pull
+    /// request bulleted with a typed "• ". Slack pastes a list inside a quote
+    /// as lines without bullets, and real bullets on the lone pull requests
+    /// look out of place beside typed ones, so a copy that includes any such
+    /// stack uses this throughout.
+    pub html_quoted: String,
+    /// Whether the section has a stack of several pull requests.
+    pub stacked: bool,
 }
 
 /// A pull request's configured emoji, separated by spaces.
@@ -263,6 +272,16 @@ fn marks(emoji: &Emoji, pr: &Pr) -> String {
         .join(" ")
 }
 
+/// A pull request's emoji and linked title, as HTML.
+fn linked(emoji: &Emoji, pr: &Pr) -> String {
+    format!(
+        "{} <a href=\"{}\">{}</a>",
+        escape(&marks(emoji, pr)),
+        escape(&pr.url),
+        escape(&pr.title),
+    )
+}
+
 /// Write `section` out under its tag as a heading. Each stack is its own
 /// list; with `repo_headings`, each repository's stacks follow its name.
 ///
@@ -272,9 +291,12 @@ fn marks(emoji: &Emoji, pr: &Pr) -> String {
 pub fn copy(section: &Section, emoji: &Emoji, repo_headings: bool) -> Copied {
     let mut text = String::new();
     let mut html = String::new();
+    let mut quoted = String::new();
     if let Some(tag) = &section.tag {
         let _ = writeln!(text, "{tag}");
-        let _ = write!(html, "<p><b>{}</b></p>", escape(tag));
+        let heading = format!("<p><b>{}</b></p>", escape(tag));
+        html.push_str(&heading);
+        quoted.push_str(&heading);
     }
 
     // Blocks of the plain text, separated by blank lines.
@@ -290,28 +312,53 @@ pub fn copy(section: &Section, emoji: &Emoji, repo_headings: bool) -> Copied {
         if repo_headings {
             let lists: Vec<String> = lists.collect();
             blocks.push(format!("{}\n{}", group.repo, lists.join("\n\n")));
-            let _ = write!(html, "<p><i>{}</i></p>", escape(&group.repo));
+            let heading = format!("<p><i>{}</i></p>", escape(&group.repo));
+            html.push_str(&heading);
+            quoted.push_str(&heading);
         } else {
             blocks.extend(lists);
         }
 
+        // Slack merges two quotes with nothing between them into one.
+        let mut after_quote = false;
         for stack in &group.stacks {
             html.push_str("<ul>");
             for pr in stack {
-                let _ = write!(
-                    html,
-                    "<li>{} <a href=\"{}\">{}</a></li>",
-                    escape(&marks(emoji, pr)),
-                    escape(&pr.url),
-                    escape(&pr.title),
-                );
+                let _ = write!(html, "<li>{}</li>", linked(emoji, pr));
             }
             html.push_str("</ul>");
+
+            let lines = stack.iter().map(|pr| format!("• {}", linked(emoji, pr)));
+            if stack.len() > 1 {
+                if after_quote {
+                    quoted.push_str("<br>");
+                }
+                let _ = write!(
+                    quoted,
+                    "<blockquote>{}</blockquote>",
+                    lines.collect::<Vec<_>>().join("<br>")
+                );
+                after_quote = true;
+            } else {
+                for line in lines {
+                    let _ = write!(quoted, "<p>{line}</p>");
+                }
+                after_quote = false;
+            }
         }
     }
     text.push_str(&blocks.join("\n\n"));
 
-    Copied { text, html }
+    let stacked = section
+        .repos
+        .iter()
+        .any(|group| group.stacks.iter().any(|stack| stack.len() > 1));
+    Copied {
+        text,
+        html,
+        html_quoted: quoted,
+        stacked,
+    }
 }
 
 fn escape(text: &str) -> String {
@@ -561,6 +608,65 @@ mod tests {
              <ul><li>:github-approved: <a href=\"https://github.com/o/r/pull/2\">title 2</a></li></ul>\
              <ul><li>⏳ <a href=\"https://github.com/o/r/pull/1\">title 1</a></li></ul>"
         );
+    }
+
+    #[test]
+    fn stacks_of_several_pull_requests_are_quoted_with_typed_bullets() {
+        let section = Section {
+            tag: None,
+            repos: vec![RepoGroup {
+                repo: "o/r".into(),
+                stacks: vec![
+                    vec![pr("1", "o/r", "main", "b1", "1")],
+                    vec![
+                        pr("2", "o/r", "main", "b2", "1"),
+                        pr("3", "o/r", "b2", "b3", "1"),
+                    ],
+                    vec![
+                        pr("4", "o/r", "main", "b4", "1"),
+                        pr("5", "o/r", "b4", "b5", "1"),
+                    ],
+                    vec![pr("6", "o/r", "main", "b6", "1")],
+                ],
+            }],
+        };
+        let copied = copy(&section, &slack_emoji(), false);
+        assert!(copied.stacked);
+        let line =
+            |n: u32| format!("• ⏳ <a href=\"https://github.com/o/r/pull/{n}\">title {n}</a>");
+        assert_eq!(
+            copied.html_quoted,
+            format!(
+                "<p>{}</p>\
+                 <blockquote>{}<br>{}</blockquote>\
+                 <br>\
+                 <blockquote>{}<br>{}</blockquote>\
+                 <p>{}</p>",
+                line(1),
+                line(2),
+                line(3),
+                line(4),
+                line(5),
+                line(6),
+            )
+        );
+        assert!(!copied.html.contains("blockquote"));
+        assert!(!copied.text.contains('>'));
+    }
+
+    #[test]
+    fn a_section_of_lone_pull_requests_is_not_stacked() {
+        let section = Section {
+            tag: None,
+            repos: vec![RepoGroup {
+                repo: "o/r".into(),
+                stacks: vec![
+                    vec![pr("1", "o/r", "main", "b1", "1")],
+                    vec![pr("2", "o/r", "main", "b2", "1")],
+                ],
+            }],
+        };
+        assert!(!copy(&section, &slack_emoji(), false).stacked);
     }
 
     #[test]

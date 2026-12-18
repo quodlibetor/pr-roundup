@@ -157,11 +157,17 @@
     const button = event.target.closest("button.copy");
     if (!button) return;
     const chosen = targets(button);
-    const [textKey, htmlKey] = button.dataset.mode === "repos" ? ["textRepos", "htmlRepos"] : ["text", "html"];
+    let [textKey, htmlKey] = button.dataset.mode === "repos" ? ["textRepos", "htmlRepos"] : ["text", "html"];
+    // Slack drops the bullets of a list inside a quote, so once any chosen
+    // section has a quoted stack, every section uses its typed bullets. Those
+    // are paragraphs rather than a list, so a blank line keeps the next tag
+    // from running into the last bullet.
+    const typed = chosen.some((section) => section.dataset.stacked === "true");
+    if (typed) htmlKey += "Quoted";
     const headed = (section, heading, body) =>
       chosen.length > 1 && section.dataset.tag === "" ? heading + body : body;
     const text = chosen.map((section) => headed(section, "Other\n", section.dataset[textKey])).join("\n\n");
-    const html = chosen.map((section) => headed(section, "<p><b>Other</b></p>", section.dataset[htmlKey])).join("");
+    const html = chosen.map((section) => headed(section, "<p><b>Other</b></p>", section.dataset[htmlKey])).join(typed ? "<br>" : "");
     try {
       if (window.ClipboardItem) {
         await navigator.clipboard.write([

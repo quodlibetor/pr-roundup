@@ -158,7 +158,10 @@ fn render_board(app: &App, oob: bool) -> color_eyre::Result<Markup> {
                 @let with_repos = board::copy(section, &app.config.emoji, true);
                 section.tag-section data-tag=(section.order_key())
                     data-text=(plain.text) data-html=(plain.html)
-                    data-text-repos=(with_repos.text) data-html-repos=(with_repos.html) {
+                    data-text-repos=(with_repos.text) data-html-repos=(with_repos.html)
+                    data-html-quoted=(plain.html_quoted)
+                    data-html-repos-quoted=(with_repos.html_quoted)
+                    data-stacked=(plain.stacked) {
                     div.section-head {
                         h2 {
                             @match &section.tag {
